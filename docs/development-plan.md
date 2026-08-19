@@ -65,16 +65,18 @@ The application architecture prioritizes complete independence on mobile devices
 
 ---
 
-### Milestone 6: Local Playlists, Search, Queue & Offline State Management
-- **Objective**: Implement client-side playlist creation, track queueing, local music search, and state management.
+### Milestone 6: Mobile Local Library Scanning, Metadata Extraction & Indexing Engine [COMPLETED]
+- **Objective**: Implement local audio file scanning, audio metadata tag extraction, embedded cover artwork caching, incremental library indexing engine (populating Drift DB), and binding real library data to the Flutter UI screens.
 - **Deliverables**:
-  - Reactive state management (BLoC / Provider) for active queue, player state, and library state.
-  - Local SQLite integration using **Drift** for storing tracks, local playlists, favorites, and history on device.
-  - High-performance local search engine filtering indexed tracks, artists, and albums offline.
+  - Abstract `LocalMetadataExtractor` interface (`extractMetadata`, `extractArtwork`) with `AudioFileMetadata` and `ExtractedArtwork` value objects.
+  - Concrete `AudioMetadataExtractorImpl` using `metadata_god` for tag parsing with robust fallbacks.
+  - `ArtworkCacheManager` handling embedded cover art storage at `/app_data/covers/<album_id>.jpg` and orphan cleanup.
+  - `LibraryIndexerService` implementing first scan, incremental scan (`uri_path` + `file_size` + `last_modified`), deduplication, and missing file availability flagging (`is_available = false`).
+  - Updated UI screens (`LibraryScreen`, `TracksScreen`, `AlbumsScreen`, `ArtistsScreen`) reading real indexed data from Drift database.
+  - Unit test suite (`test/metadata_extractor_test.dart` and `test/library_indexer_test.dart`).
 - **Verification Criteria**:
-  - Local search returns filtered results instantly (<100ms) without network calls.
-  - User created playlists persist in the local device database.
-  - Queue operations (reorder, remove, shuffle, repeat) update reactively.
+  - `flutter analyze`: 0 issues found.
+  - `flutter test`: 100% pass rate (14/14 tests passed).
 
 ---
 

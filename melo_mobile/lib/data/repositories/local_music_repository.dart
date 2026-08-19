@@ -27,6 +27,8 @@ class LocalMusicRepository {
   // --- Track CRUD Operations ---
   Future<int> insertTrack(TracksCompanion track) => _db.into(_db.tracks).insert(track);
 
+  Future<bool> updateTrack(Track track) => _db.update(_db.tracks).replace(track);
+
   Future<Track?> getTrackById(int id) =>
       (_db.select(_db.tracks)..where((t) => t.id.equals(id))).getSingleOrNull();
 
