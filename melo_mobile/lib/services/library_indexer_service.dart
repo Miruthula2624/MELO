@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../data/datasources/artwork_cache_manager.dart';
 import '../data/datasources/local_metadata_extractor.dart';
 import '../data/local/app_database.dart';
@@ -42,6 +44,109 @@ class LibraryIndexerService {
     required this.artworkCacheManager,
   });
 
+  /// Requests runtime audio/storage permission across Android versions.
+  Future<bool> requestStoragePermission() async {
+    if (!Platform.isAndroid && !Platform.isIOS) return true;
+
+    // Check Android 13+ audio permission
+    var audioStatus = await Permission.audio.status;
+    if (audioStatus.isGranted) return true;
+
+    // Check storage permission for Android <= 12
+    var storageStatus = await Permission.storage.status;
+    if (storageStatus.isGranted) return true;
+
+    // Request permissions
+    final audioResult = await Permission.audio.request();
+    if (audioResult.isGranted) return true;
+
+    final storageResult = await Permission.storage.request();
+    return storageResult.isGranted;
+  }
+
+  /// Discovers standard music directories commonly used on Android and iOS.
+  Future<List<String>> getStandardMusicDirectories() async {
+    final paths = <String>[];
+
+    if (Platform.isAndroid) {
+      const androidPaths = [
+        '/storage/emulated/0/Music',
+        '/storage/emulated/0/Download',
+        '/storage/emulated/0/Audiobooks',
+        '/storage/emulated/0/Podcasts',
+        '/storage/emulated/0/Recordings',
+        '/storage/emulated/0/Audio',
+        '/sdcard/Music',
+        '/sdcard/Download',
+      ];
+      for (final p in androidPaths) {
+        if (Directory(p).existsSync()) {
+          paths.add(p);
+        }
+      }
+
+      try {
+        final extDirs = await getExternalStorageDirectories(type: StorageDirectory.music);
+        if (extDirs != null) {
+          for (final d in extDirs) {
+            if (await d.exists() && !paths.contains(d.path)) {
+              paths.add(d.path);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    try {
+      final docDir = await getApplicationDocumentsDirectory();
+      if (await docDir.exists() && !paths.contains(docDir.path)) {
+        paths.add(docDir.path);
+      }
+    } catch (_) {}
+
+    return paths;
+  }
+
+  /// Automatically scans standard device music locations after requesting permission.
+  Future<IndexingResult> scanStandardDeviceDirectories() async {
+    await requestStoragePermission();
+    final dirs = await getStandardMusicDirectories();
+
+    final allAudioFiles = <File>[];
+    for (final dirPath in dirs) {
+      final dir = Directory(dirPath);
+      try {
+        if (await dir.exists()) {
+          await for (final entity in dir.list(recursive: true, followLinks: false)) {
+            if (entity is File) {
+              final ext = p.extension(entity.path).replaceAll('.', '').toLowerCase();
+              if (_supportedExtensions.contains(ext)) {
+                allAudioFiles.add(entity);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    return indexAudioFiles(allAudioFiles);
+  }
+
+  /// Indexes a list of file paths (e.g. from FilePicker multi-select).
+  Future<IndexingResult> scanPickedFiles(List<String> filePaths) async {
+    final files = <File>[];
+    for (final path in filePaths) {
+      final file = File(path);
+      if (file.existsSync()) {
+        final ext = p.extension(path).replaceAll('.', '').toLowerCase();
+        if (_supportedExtensions.contains(ext)) {
+          files.add(file);
+        }
+      }
+    }
+    return indexAudioFiles(files);
+  }
+
   /// Scans a directory or list of file paths and incrementally updates the local Drift database.
   Future<IndexingResult> scanDirectory(String directoryPath) async {
     final dir = Directory(directoryPath);
@@ -55,21 +160,24 @@ class LibraryIndexerService {
     }
 
     final audioFiles = <File>[];
-    await for (final entity in dir.list(recursive: true, followLinks: false)) {
-      if (entity is File) {
-        final ext = p.extension(entity.path).replaceAll('.', '').toLowerCase();
-        if (_supportedExtensions.contains(ext)) {
-          audioFiles.add(entity);
+    try {
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          final ext = p.extension(entity.path).replaceAll('.', '').toLowerCase();
+          if (_supportedExtensions.contains(ext)) {
+            audioFiles.add(entity);
+          }
         }
       }
-    }
+    } catch (_) {}
 
     return indexAudioFiles(audioFiles);
   }
 
-  /// Indexes a specified list of audio files incrementally.
+  /// Indexes a specified list of audio files incrementally inside a single SQLite transaction.
   Future<IndexingResult> indexAudioFiles(List<File> audioFiles) async {
-    final existingTracks = await repository.getAllTracks();
+    return repository.transaction(() async {
+      final existingTracks = await repository.getAllTracks();
     final existingMap = <String, Track>{
       for (final t in existingTracks) t.uriPath: t,
     };
@@ -205,5 +313,6 @@ class LibraryIndexerService {
       tracksUpdated: updatedTracksCount,
       unavailableMarked: unavailableCount,
     );
+    });
   }
 }

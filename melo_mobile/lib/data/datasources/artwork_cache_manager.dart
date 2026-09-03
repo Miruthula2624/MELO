@@ -49,4 +49,38 @@ class ArtworkCacheManager {
       }
     } catch (_) {}
   }
+
+  /// Calculates the total disk space in bytes consumed by the artwork cache.
+  Future<int> getCacheSizeBytes() async {
+    try {
+      final coversDir = await _getCoversDirectory();
+      if (!await coversDir.exists()) return 0;
+      int totalBytes = 0;
+      final files = coversDir.listSync(recursive: false);
+      for (final file in files) {
+        if (file is File) {
+          totalBytes += await file.length();
+        }
+      }
+      return totalBytes;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Deletes all cached album cover images from disk.
+  Future<void> clearAllCache() async {
+    try {
+      final coversDir = await _getCoversDirectory();
+      if (await coversDir.exists()) {
+        final files = coversDir.listSync(recursive: false);
+        for (final file in files) {
+          if (file is File) {
+            await file.delete();
+          }
+        }
+      }
+    } catch (_) {}
+  }
 }
+
